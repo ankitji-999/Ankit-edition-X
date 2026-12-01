@@ -1,0 +1,73 @@
+{
+  "entities": {
+    "project": {
+      "title": "PortfolioProject",
+      "description": "A video portfolio project card",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string" },
+        "views": { "type": "string" },
+        "duration": { "type": "string" },
+        "tools": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "thumbnail": { "type": "string" },
+        "embedHint": { "type": "string" },
+        "highlights": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "retention": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "views", "duration", "tools", "thumbnail", "embedHint", "highlights"]
+    },
+    "comment": {
+      "title": "ViewerComment",
+      "description": "A viewer review note on the live board",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "author": { "type": "string" },
+        "role": { "type": "string" },
+        "text": { "type": "string" },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "author", "role", "text", "timestamp"]
+    },
+    "inquiry": {
+      "title": "ContactMessage",
+      "description": "A booking request or project brief inquiry sent by a visitor",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderEmail": { "type": "string" },
+        "projectType": { "type": "string" },
+        "budget": { "type": "string" },
+        "brief": { "type": "string" },
+        "instagram": { "type": "string" },
+        "youtube": { "type": "string" },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "senderName", "senderEmail", "projectType", "budget", "brief"]
+    }
+  },
+  "firestore": {
+    "projects": {
+      "schema": "project",
+      "description": "The customized or synced list of video projects in the portfolio"
+    },
+    "comments": {
+      "schema": "comment",
+      "description": "The list of viewer review comments on the live board"
+    },
+    "inquiries": {
+      "schema": "inquiry",
+      "description": "The collection storing booking briefs and contact inquiries submitted by potential clients"
+    }
+  }
+}
