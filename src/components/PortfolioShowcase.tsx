@@ -346,6 +346,16 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [showAuthModal, selectedProject]);
 
+  // Prevent background page scrolling while the modal is open
+  useEffect(() => {
+    if (!selectedProject && !showAuthModal) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [selectedProject, showAuthModal]);
+
   // Monitor client inquiries in real-time when creator is authorized
   useEffect(() => {
     if (!isAuthorized) return;
@@ -1377,44 +1387,53 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
       {selectedProject && (
         <div 
           onClick={() => setSelectedProject(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md animate-fade-in"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/85 backdrop-blur-md animate-fade-in"
           id="project-detail-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="project-detail-modal-title"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-2xl bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl p-6 md:p-8 space-y-6 text-left max-h-[90vh] overflow-y-auto"
+            className="relative w-full max-w-3xl max-h-[88vh] bg-slate-900 border border-slate-700/80 rounded-3xl overflow-hidden shadow-2xl shadow-black/60 text-left flex flex-col animate-modal-pop"
           >
-            {/* Exit btn */}
-            <button 
-              id="close-modal-btn"
-              type="button"
-              onClick={() => setSelectedProject(null)}
-              className="absolute top-5 right-5 p-2 bg-slate-950 border border-slate-800 rounded-full text-slate-400 hover:text-white hover:border-slate-700 transition cursor-pointer"
-            >
-              <X size={16} />
-            </button>
+            {/* Pinned Header */}
+            <div className="shrink-0 flex items-start justify-between gap-4 px-5 py-4 sm:px-7 sm:py-5 bg-slate-900/95 border-b border-slate-800">
+              <div className="space-y-1.5 min-w-0">
+                <span className="inline-flex items-center text-[10px] text-sky-400 font-mono uppercase tracking-widest bg-sky-500/10 border border-sky-500/20 px-2.5 py-0.5 rounded-full">
+                  {selectedProject.category} Breakdown
+                </span>
+                <h2
+                  id="project-detail-modal-title"
+                  className="text-lg sm:text-2xl font-display font-bold text-white tracking-tight leading-snug"
+                >
+                  {selectedProject.title}
+                </h2>
+              </div>
+              <button 
+                id="close-modal-btn"
+                type="button"
+                aria-label="Close breakdown modal"
+                onClick={() => setSelectedProject(null)}
+                className="shrink-0 p-2 bg-slate-950 border border-slate-800 rounded-full text-slate-400 hover:text-white hover:border-slate-600 transition cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
 
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto overscroll-contain p-5 sm:p-7 space-y-6">
             {modalNotice && (
-              <div className={`px-3 py-2 rounded-xl border text-xs font-mono ${
+              <div className={`px-3.5 py-2.5 rounded-xl border text-xs font-mono ${
                 modalNotice.type === "success"
                   ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                  : modalNotice.type === "warning"
+                  ? "bg-amber-500/10 border-amber-500/30 text-amber-300"
                   : "bg-rose-500/10 border-rose-500/30 text-rose-300"
               }`}>
                 {modalNotice.message}
               </div>
             )}
-
-            {/* Title / Category */}
-            <div className="space-y-4 pr-8">
-              <div className="flex flex-col gap-2">
-                <span className="self-start text-[10px] text-sky-400 font-mono uppercase tracking-widest bg-sky-500/5 border border-sky-500/20 px-3 py-1 rounded-full">
-                  {selectedProject.category} Breakdown
-                </span>
-                <h2 className="text-xl md:text-2xl font-display font-bold text-white tracking-tight">
-                  {selectedProject.title}
-                </h2>
-              </div>
-            </div>
 
             {/* Video Viewport / Preview Player */}
             {(() => {
@@ -1920,17 +1939,25 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
                 ANKIT'S PACING & RETENTION STRATEGY:
               </h5>
               <p className="text-xs text-slate-300 leading-relaxed font-mono">
-                {!selectedProject.embedHint.startsWith("http") ? selectedProject.embedHint : "High dynamic editing synchronizations tailored specifically to modern video consumption loops."}
+                {selectedProject.embedHint &&
+                !selectedProject.embedHint.startsWith("http") &&
+                !selectedProject.embedHint.startsWith("/uploads/") &&
+                !selectedProject.embedHint.startsWith("data:") &&
+                selectedProject.embedHint !== "local-video-cache" &&
+                selectedProject.embedHint !== "[No external URL link provided]"
+                  ? selectedProject.embedHint
+                  : "High dynamic editing synchronizations tailored specifically to modern video consumption loops."}
               </p>
             </div>
+            </div>
 
-            {/* Quick action buttons */}
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-800">
+            {/* Pinned Footer */}
+            <div className="shrink-0 flex flex-wrap justify-end gap-3 px-5 py-4 sm:px-7 bg-slate-900/95 border-t border-slate-800">
               <button 
                 id="btn-close-modal-footer"
                 type="button"
                 onClick={() => setSelectedProject(null)}
-                className="text-xs px-4 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-400 hover:text-white transition cursor-pointer"
+                className="text-xs px-4 py-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-300 hover:text-white hover:border-slate-600 transition cursor-pointer"
               >
                 Close Breakdown
               </button>
@@ -1942,7 +1969,7 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
                     onSwitchToContact();
                   }
                 }}
-                className="text-xs px-5 py-2 rounded-xl bg-sky-400 text-slate-950 hover:bg-sky-300 font-display font-semibold transition cursor-pointer"
+                className="text-xs px-5 py-2 rounded-xl bg-sky-400 text-slate-950 hover:bg-sky-300 font-display font-semibold transition cursor-pointer shadow-md shadow-sky-500/10"
               >
                 Ask for a similar editing style
               </button>
