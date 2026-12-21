@@ -51,7 +51,7 @@ export const PORTFOLIO_PROJECTS: PortfolioProject[] = [
     category: "YouTube",
     views: "320K",
     duration: "12:15",
-    tools: ["Premiere Pro", "Auditon", "Photoshop"],
+    tools: ["Premiere Pro", "Audition", "Photoshop"],
     thumbnail: "https://images.unsplash.com/photo-1587829741301-dc798b83add3?w=600&q=80&fit=crop",
     embedHint: "https://www.youtube.com/watch?v=K6XvR7S-cM4",
     highlights: ["Hook Retention Edits", "Custom Lower Thirds", "L-Cut Dialogue Pacing"]
@@ -120,7 +120,7 @@ export const TIMELINE_CLIPS: TimelineClip[] = [
     rawUrl: "https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?w=800&q=80&fit=crop&sat=15&contrast=60",
     gradedUrl: "https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?w=800&q=80&fit=crop&sat=110&contrast=115",
     category: "Cinematic",
-    colorOverlayClass: "saturate-[105%] contrast-[120%] brightness-[95%] shadow-teal-orange"
+    colorOverlayClass: "saturate-[105%] contrast-[120%] brightness-[95%]"
   },
   {
     id: "clip4",

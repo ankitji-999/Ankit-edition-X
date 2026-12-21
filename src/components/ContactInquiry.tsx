@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { ContactMessage } from "../types";
 import { db } from "../lib/firebase";
 import { doc, setDoc, deleteDoc, collection, onSnapshot, query, getDocs } from "firebase/firestore";
@@ -59,6 +59,41 @@ export function ContactInquiry() {
 
   // Local state for real inquiries sent by the user in this browser session
   const [sentInquiries, setSentInquiries] = useState<ContactMessage[]>([]);
+  const [showClearConfirm, setShowClearConfirm] = useState<boolean>(false);
+  const [isAuthorized, setIsAuthorized] = useState<boolean>(() => {
+    try {
+      return !!sessionStorage.getItem("ankit_device_session_token");
+    } catch {
+      return false;
+    }
+  });
+  const submitTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const copyTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  useEffect(() => {
+    const syncAuth = () => {
+      try {
+        setIsAuthorized(!!sessionStorage.getItem("ankit_device_session_token"));
+      } catch {
+        setIsAuthorized(false);
+      }
+    };
+    window.addEventListener("ankit-auth-changed", syncAuth);
+    window.addEventListener("storage", syncAuth);
+    return () => {
+      window.removeEventListener("ankit-auth-changed", syncAuth);
+      window.removeEventListener("storage", syncAuth);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      submitTimersRef.current.forEach((t) => clearTimeout(t));
+      submitTimersRef.current = [];
+      copyTimersRef.current.forEach((t) => clearTimeout(t));
+      copyTimersRef.current = [];
+    };
+  }, []);
 
   // Clean up legacy local demo storage keys (never wipe Firestore inquiries)
   useEffect(() => {
@@ -100,7 +135,7 @@ export function ContactInquiry() {
             }
           });
         });
-        rawItems.sort((a, b) => (b.sortKey > a.sortKey ? 1 : -1));
+        rawItems.sort((a, b) => (b.sortKey > a.sortKey ? 1 : b.sortKey < a.sortKey ? -1 : 0));
         setFirestoreInquiries(rawItems.map((entry) => entry.msg));
       }, (err) => {
         console.warn("Firestore snapshot listener error:", err);
@@ -185,16 +220,44 @@ export function ContactInquiry() {
     setExpandedBriefs(prev => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const handleCopyEmail = () => {
-    navigator.clipboard.writeText("ankitji4169@gmail.com");
-    setCopiedEmail(true);
-    setTimeout(() => setCopiedEmail(false), 2000);
+  const copyTextSafely = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fallback below
+    }
+    try {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(textarea);
+      return ok;
+    } catch {
+      return false;
+    }
   };
 
-  const handleCopyInstagram = () => {
-    navigator.clipboard.writeText("ankit_________09");
-    setCopiedInstagram(true);
-    setTimeout(() => setCopiedInstagram(false), 2000);
+  const handleCopyEmail = async () => {
+    const ok = await copyTextSafely("ankitji4169@gmail.com");
+    if (ok) {
+      setCopiedEmail(true);
+      copyTimersRef.current.push(setTimeout(() => setCopiedEmail(false), 2000));
+    }
+  };
+
+  const handleCopyInstagram = async () => {
+    const ok = await copyTextSafely("ankit_________09");
+    if (ok) {
+      setCopiedInstagram(true);
+      copyTimersRef.current.push(setTimeout(() => setCopiedInstagram(false), 2000));
+    }
   };
 
   const getEmailMailtoLink = (msg: ContactMessage | null) => {
@@ -287,9 +350,20 @@ ${msg.senderName}`;
     const customId = `inq-${Date.now()}`;
     const newMessage: ContactMessage = {
       id: customId,
-      ...formData,
+      senderName: formData.senderName.trim(),
+      senderEmail: formData.senderEmail.trim(),
+      projectType: formData.projectType,
+      budget: formData.budget,
+      brief: formData.brief.trim(),
+      phoneNumber: formData.phoneNumber.trim(),
+      instagram: formData.instagram.trim(),
+      youtube: formData.youtube.trim(),
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
+
+    // Clear any previously queued timers
+    submitTimersRef.current.forEach((t) => clearTimeout(t));
+    submitTimersRef.current = [];
 
     // Trigger rendering visual progress HUD and automated transfer
     setIsRendering(true);
@@ -298,12 +372,15 @@ ${msg.senderName}`;
     setEmailDeliveryNotice("Transferring briefing data to email...");
 
     // 1. Sync immediately to Cloud Firestore collection 'inquiries'
-    setDoc(doc(db, "inquiries", customId), {
+    const firestorePromise = setDoc(doc(db, "inquiries", customId), {
       ...newMessage,
       timestamp: new Date().toISOString()
-    }).catch((err) => {
-      console.error("Firestore backup error:", err);
-    });
+    })
+      .then(() => true)
+      .catch((err) => {
+        console.error("Firestore backup error:", err);
+        return false;
+      });
 
     // 2. Dispatch to background server endpoint for automated email delivery
     const emailPromise = fetch("/api/send-booking-email", {
@@ -323,54 +400,72 @@ ${msg.senderName}`;
         deadline: "Standard Production Turnaround",
       })
     })
-      .then(res => res.json())
-      .catch(e => {
+      .then(async (res) => {
+        if (!res.ok) return { success: false, delivered: false };
+        const data = await res.json().catch(() => null);
+        return data || { success: false, delivered: false };
+      })
+      .catch((e) => {
         console.warn("Background email notification error:", e);
-        return { success: false };
+        return { success: false, delivered: false };
       });
 
     // Step-by-step render progress simulation
-    setTimeout(() => {
-      setRenderProgress(45);
-      setRenderLog("Compiling timeline parameters & contact coordinates...");
-    }, 400);
-
-    setTimeout(() => {
-      setRenderProgress(80);
-      setRenderLog("Auto-transferring briefing details to recipient email inbox...");
-    }, 800);
-
-    setTimeout(async () => {
-      const emailResult = await emailPromise;
-      setRenderProgress(100);
-      setRenderLog("Project Brief Render & Automated Email Transfer Complete!");
-
+    submitTimersRef.current.push(
       setTimeout(() => {
-        setIsRendering(false);
-        setIsRenderComplete(true);
-        setLastSentMessage(newMessage);
+        setRenderProgress(45);
+        setRenderLog("Compiling timeline parameters & contact coordinates...");
+      }, 400)
+    );
 
-        if (emailResult?.delivered || emailResult?.success) {
-          setEmailDeliveryNotice("✅ Full briefing info has been auto-transferred to ankitji4169@gmail.com!");
-        } else {
-          setEmailDeliveryNotice("✅ Briefing info registered in live database and ready for direct email/WhatsApp dispatch!");
-        }
+    submitTimersRef.current.push(
+      setTimeout(() => {
+        setRenderProgress(80);
+        setRenderLog("Auto-transferring briefing details to recipient email inbox...");
+      }, 800)
+    );
 
-        setSentInquiries((prev) => [newMessage, ...prev]);
+    submitTimersRef.current.push(
+      setTimeout(async () => {
+        const [emailResult, savedToDb] = await Promise.all([emailPromise, firestorePromise]);
+        setRenderProgress(100);
+        setRenderLog(
+          emailResult?.delivered
+            ? "Project Brief Render & Automated Email Transfer Complete!"
+            : "Project Brief Ready — Confirm via Gmail or WhatsApp below."
+        );
 
-        // Clear form fields
-        setFormData({
-          senderName: "",
-          senderEmail: "",
-          projectType: "Cinematic Film",
-          budget: "₹500 - ₹1000",
-          brief: "",
-          phoneNumber: "",
-          instagram: "",
-          youtube: ""
-        });
-      }, 400);
-    }, 1200);
+        submitTimersRef.current.push(
+          setTimeout(() => {
+            setIsRendering(false);
+            setIsRenderComplete(true);
+            setLastSentMessage(newMessage);
+
+            if (emailResult?.delivered) {
+              setEmailDeliveryNotice("✅ Full briefing info has been auto-transferred to ankitji4169@gmail.com!");
+            } else if (savedToDb) {
+              setEmailDeliveryNotice("✅ Briefing saved in live database. Automatic email delivery could not confirm—please tap Gmail or WhatsApp below to send directly.");
+            } else {
+              setEmailDeliveryNotice("⚠️ Could not reach cloud database or email server. Please send your brief directly using Gmail or WhatsApp below.");
+            }
+
+            setSentInquiries((prev) => [newMessage, ...prev]);
+
+            // Clear form fields
+            setFormData({
+              senderName: "",
+              senderEmail: "",
+              projectType: "Cinematic Film",
+              budget: "₹500 - ₹1000",
+              brief: "",
+              phoneNumber: "",
+              instagram: "",
+              youtube: ""
+            });
+          }, 400)
+        );
+      }, 1200)
+    );
   };
 
   return (
@@ -384,7 +479,7 @@ ${msg.senderName}`;
           <div className="absolute inset-0 z-20 bg-slate-950/95 backdrop-blur-md p-6 flex flex-col items-center justify-center space-y-6">
             <div className="relative w-24 h-24 flex items-center justify-center">
               {/* Radial Progress */}
-              <svg className="w-full h-full transform -rotate-90">
+              <svg viewBox="0 0 96 96" className="w-full h-full transform -rotate-90">
                 <circle 
                   cx="48" 
                   cy="48" 
@@ -485,7 +580,7 @@ ${msg.senderName}`;
             >
               <Users size={13} />
               <span>Client List</span>
-              <span className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] bg-slate-900 border border-slate-700 text-sky-300 font-mono">
+              <span className="ml-0.5 px-1.5 py-0.5 rounded-full text-[10px] bg-slate-900 border border-slate-700 text-sky-300 font-mono">
                 {allBookedClients.length}
               </span>
             </button>
@@ -661,7 +756,7 @@ ${msg.senderName}`;
             {/* Added: Phone Number & Instagram ID section where at least 1 is mandatory */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-950/45 p-4 rounded-xl border border-slate-800/65">
               <div className="space-y-1.5 text-left">
-                <label className="text-xs text-slate-300 font-semibold block flex items-center gap-1.5">
+                <label className="text-xs text-slate-300 font-semibold flex items-center gap-1.5">
                   <span>Your Phone Number:</span>
                   <span className="text-[9.5px] text-amber-400 font-mono font-normal">(1 Required / १ अनिवार्य)</span>
                 </label>
@@ -676,7 +771,7 @@ ${msg.senderName}`;
               </div>
 
               <div className="space-y-1.5 text-left">
-                <label className="text-xs text-slate-300 font-semibold block flex items-center gap-1.5">
+                <label className="text-xs text-slate-300 font-semibold flex items-center gap-1.5">
                   <span>Instagram ID / Handle:</span>
                   <span className="text-[9.5px] text-amber-400 font-mono font-normal">(or fill this / या यह भरें)</span>
                 </label>
@@ -822,16 +917,39 @@ ${msg.senderName}`;
                 <span>Showing <strong>{filteredClients.length}</strong> Booked Client Profiles</span>
               </span>
               <div className="flex items-center gap-3">
-                {allBookedClients.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleClearAllBookings}
-                    className="text-rose-400 hover:text-rose-300 font-mono text-[10.5px] flex items-center gap-1 cursor-pointer transition"
-                    title="Clear list completely"
-                  >
-                    <Trash2 size={12} />
-                    <span>Clear List</span>
-                  </button>
+                {isAuthorized && allBookedClients.length > 0 && (
+                  showClearConfirm ? (
+                    <div className="flex items-center gap-1.5 bg-rose-950/50 border border-rose-500/30 px-2 py-0.5 rounded-lg text-[10px] font-mono text-rose-300">
+                      <span>Delete all?</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowClearConfirm(false);
+                          handleClearAllBookings();
+                        }}
+                        className="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-white cursor-pointer"
+                      >
+                        Yes
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowClearConfirm(false)}
+                        className="px-1 py-0.5 text-slate-300 hover:text-white cursor-pointer"
+                      >
+                        No
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowClearConfirm(true)}
+                      className="text-rose-400 hover:text-rose-300 font-mono text-[10.5px] flex items-center gap-1 cursor-pointer transition"
+                      title="Clear list completely"
+                    >
+                      <Trash2 size={12} />
+                      <span>Clear List</span>
+                    </button>
+                  )
                 )}
                 <button
                   type="button"
@@ -920,14 +1038,16 @@ ${msg.senderName}`;
                             {client.budget}
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={(e) => handleDeleteBooking(client.id, e)}
-                          className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:border-rose-500/50 text-slate-500 hover:text-rose-400 transition cursor-pointer"
-                          title="Delete this booking permanently"
-                        >
-                          <Trash2 size={13} />
-                        </button>
+                        {isAuthorized && (
+                          <button
+                            type="button"
+                            onClick={(e) => handleDeleteBooking(client.id, e)}
+                            className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:border-rose-500/50 text-slate-500 hover:text-rose-400 transition cursor-pointer"
+                            title="Delete this booking permanently"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -935,7 +1055,7 @@ ${msg.senderName}`;
                     <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-900 text-[11px]">
                       {/* Direct Email */}
                       <a
-                        href={`mailto:${client.senderEmail}?subject=Regarding your Video Project: ${client.projectType}`}
+                        href={`mailto:${client.senderEmail}?subject=${encodeURIComponent(`Regarding your Video Project: ${client.projectType}`)}`}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 hover:border-sky-500/40 text-slate-300 hover:text-sky-300 font-mono text-[10.5px] transition"
                         title="Send Direct Email"
                       >
@@ -958,32 +1078,40 @@ ${msg.senderName}`;
                       )}
 
                       {/* Instagram */}
-                      {client.instagram && (
-                        <a
-                          href={client.instagram.trim().startsWith("http") ? client.instagram.trim() : `https://instagram.com/${client.instagram.trim().replace(/^@/, '')}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-pink-500/10 border border-pink-500/20 hover:bg-pink-500/20 text-pink-300 font-mono text-[10.5px] transition"
-                          title="Open Instagram Profile"
-                        >
-                          <Instagram size={11} className="text-pink-400" />
-                          <span>{client.instagram.trim().startsWith("http") ? "Instagram" : `@${client.instagram.trim().replace(/^@/, '')}`}</span>
-                        </a>
-                      )}
+                      {client.instagram && (() => {
+                        const raw = client.instagram.trim();
+                        const isUrl = /^https?:\/\//i.test(raw);
+                        return (
+                          <a
+                            href={isUrl ? raw : `https://instagram.com/${raw.replace(/^@/, '')}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-pink-500/10 border border-pink-500/20 hover:bg-pink-500/20 text-pink-300 font-mono text-[10.5px] transition"
+                            title="Open Instagram Profile"
+                          >
+                            <Instagram size={11} className="text-pink-400" />
+                            <span>{isUrl ? "Instagram" : `@${raw.replace(/^@/, '')}`}</span>
+                          </a>
+                        );
+                      })()}
 
                       {/* YouTube */}
-                      {client.youtube && (
-                        <a
-                          href={client.youtube.trim().startsWith("http") ? client.youtube.trim() : `https://youtube.com/@${client.youtube.trim().replace(/^@/, '')}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-500/10 border border-red-500/20 hover:bg-red-500/20 text-red-300 font-mono text-[10.5px] transition"
-                          title="Open YouTube Channel"
-                        >
-                          <Youtube size={11} className="text-red-400" />
-                          <span>{client.youtube.trim().startsWith("http") ? "YouTube" : `@${client.youtube.trim().replace(/^@/, '')}`}</span>
-                        </a>
-                      )}
+                      {client.youtube && (() => {
+                        const raw = client.youtube.trim();
+                        const isUrl = /^https?:\/\//i.test(raw);
+                        return (
+                          <a
+                            href={isUrl ? raw : `https://youtube.com/@${raw.replace(/^@/, '')}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-500/10 border border-red-500/20 hover:bg-red-500/20 text-red-300 font-mono text-[10.5px] transition"
+                            title="Open YouTube Channel"
+                          >
+                            <Youtube size={11} className="text-red-400" />
+                            <span>{isUrl ? "YouTube" : `@${raw.replace(/^@/, '')}`}</span>
+                          </a>
+                        );
+                      })()}
                     </div>
 
                     {/* Brief Excerpt / Accordion */}
@@ -1124,10 +1252,11 @@ ${msg.senderName}`;
                         )}
                         {inq.instagram && (() => {
                           const raw = inq.instagram.trim();
-                          const href = raw.startsWith("http://") || raw.startsWith("https://")
+                          const isHttpUrl = /^https?:\/\//i.test(raw);
+                          const href = isHttpUrl
                             ? raw
                             : `https://instagram.com/${raw.replace(/^@/, "")}`;
-                          const label = raw.startsWith("http") ? raw.replace(/^https?:\/\/(www\.)?instagram\.com\/?/i, "@").replace(/\/$/, "") || "Instagram" : `@${raw.replace(/^@/, "")}`;
+                          const label = isHttpUrl ? raw.replace(/^https?:\/\/(www\.)?instagram\.com\/?/i, "@").replace(/\/$/, "") || "Instagram" : `@${raw.replace(/^@/, "")}`;
                           return (
                             <a 
                               href={href}
@@ -1143,10 +1272,11 @@ ${msg.senderName}`;
                         })()}
                         {inq.youtube && (() => {
                           const raw = inq.youtube.trim();
-                          const href = raw.startsWith("http://") || raw.startsWith("https://")
+                          const isHttpUrl = /^https?:\/\//i.test(raw);
+                          const href = isHttpUrl
                             ? raw
                             : `https://youtube.com/@${raw.replace(/^@/, "")}`;
-                          const label = raw.startsWith("http") ? raw.replace(/^https?:\/\/(www\.)?youtube\.com\/?/i, "").replace(/\/$/, "") || "YouTube" : `@${raw.replace(/^@/, "")}`;
+                          const label = isHttpUrl ? raw.replace(/^https?:\/\/(www\.)?youtube\.com\/?/i, "").replace(/\/$/, "") || "YouTube" : `@${raw.replace(/^@/, "")}`;
                           return (
                             <a 
                               href={href}

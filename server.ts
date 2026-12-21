@@ -23,18 +23,18 @@ async function startServer() {
   // API upload route
   app.post("/api/upload", async (req, res) => {
     try {
-      const { fileName, fileData } = req.body;
-      if (!fileName || !fileData) {
-        return res.status(400).json({ error: "Missing fileName or fileData" });
+      const { fileName, fileData } = req.body || {};
+      if (typeof fileName !== "string" || typeof fileData !== "string" || !fileName || !fileData) {
+        return res.status(400).json({ error: "Missing or invalid fileName or fileData" });
       }
 
       // Extract base64 content
       const base64Data = fileData.replace(/^data:[^;]+;base64,/, "");
       const buffer = Buffer.from(base64Data, "base64");
 
-      // Generate a unique filename with sanitized extension to avoid collisions or path issues
-      const rawExt = path.extname(fileName) || ".mp4";
-      const ext = rawExt.replace(/[^a-zA-Z0-9.]/g, "") || ".mp4";
+      // Generate a unique filename with strictly validated extension
+      const rawExt = path.extname(fileName).toLowerCase();
+      const ext = /^\.[a-z0-9]{1,8}$/.test(rawExt) ? rawExt : ".mp4";
       const uniqueName = `video_${Date.now()}_${Math.random().toString(36).slice(2, 11)}${ext}`;
       const filePath = path.join(UPLOADS_DIR, uniqueName);
 
@@ -65,20 +65,21 @@ async function startServer() {
       } = req.body || {};
 
       // Server-side validation
-      if (!senderName || !senderName.trim()) {
+      if (typeof senderName !== "string" || !senderName.trim()) {
         return res.status(400).json({ error: "Validation error: Client name is required." });
       }
 
-      if (!senderEmail || !senderEmail.trim() || !senderEmail.includes("@")) {
+      if (typeof senderEmail !== "string" || !senderEmail.trim() || !senderEmail.includes("@")) {
         return res.status(400).json({ error: "Validation error: A valid email address is required." });
       }
 
-      if (!brief || !brief.trim()) {
+      if (typeof brief !== "string" || !brief.trim()) {
         return res.status(400).json({ error: "Validation error: Project brief/description is required." });
       }
 
-      const cleanPhone = (phoneNumber || "").trim();
-      const cleanInsta = (instagram || "").trim();
+      const cleanPhone = typeof phoneNumber === "string" ? phoneNumber.trim() : "";
+      const cleanInsta = typeof instagram === "string" ? instagram.trim() : "";
+      const cleanYoutube = typeof youtube === "string" ? youtube.trim() : "";
 
       if (!cleanPhone && !cleanInsta) {
         return res.status(400).json({
@@ -87,7 +88,7 @@ async function startServer() {
       }
 
       // Extract any URLs present in brief as reference links if referenceLinks was not explicitly sent
-      let detectedLinks = referenceLinks ? referenceLinks.trim() : "";
+      let detectedLinks = typeof referenceLinks === "string" ? referenceLinks.trim() : "";
       if (!detectedLinks) {
         const urlMatches = brief.match(/https?:\/\/[^\s]+/g);
         if (urlMatches && urlMatches.length > 0) {
@@ -95,7 +96,7 @@ async function startServer() {
         }
       }
 
-      const clientService = projectType || "Video Editing Service";
+      const clientService = typeof projectType === "string" && projectType.trim() ? projectType.trim() : "Video Editing Service";
       const primaryTargetEmail = process.env.NOTIFICATION_EMAIL || process.env.ANKIT_EMAIL || "ankitji4169@gmail.com";
       const secondaryTargetEmail = "shashiranjan836394@gmail.com";
       const targetEmails = Array.from(new Set([primaryTargetEmail, secondaryTargetEmail].filter(Boolean)));
@@ -119,7 +120,7 @@ async function startServer() {
 • Email Address:      ${senderEmail.trim()}
 • Phone / WhatsApp:   ${cleanPhone || "Not provided"}
 • Instagram ID:       ${cleanInsta ? (cleanInsta.startsWith("@") ? cleanInsta : "@" + cleanInsta) : "Not provided"}
-• YouTube Channel:    ${(youtube || "").trim() || "Not provided"}
+• YouTube Channel:    ${cleanYoutube || "Not provided"}
 
 • Service / Format:   ${clientService}
 • Allocated Budget:   ${budget || "Not specified"}
@@ -149,7 +150,7 @@ ${brief.trim()}
         "Email Address": senderEmail.trim(),
         "Phone / WhatsApp": cleanPhone || "Not provided",
         "Instagram Handle": cleanInsta || "Not provided",
-        "YouTube Channel": (youtube || "").trim() || "Not provided",
+        "YouTube Channel": cleanYoutube || "Not provided",
         "Selected Service": clientService,
         "Budget Range": budget || "Not specified",
         "Target Deadline": deadline || "Standard Turnaround",

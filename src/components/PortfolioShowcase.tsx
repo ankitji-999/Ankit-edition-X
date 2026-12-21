@@ -110,7 +110,7 @@ const getEmbedInfo = (urlStr: string) => {
   if (!urlStr) return null;
   let url = urlStr.trim();
   
-  if (url.startsWith("/")) {
+  if (url.startsWith("/") && !url.startsWith("//")) {
     return {
       type: "video",
       url: url,
@@ -147,6 +147,9 @@ const getEmbedInfo = (urlStr: string) => {
         videoId = parts[parts.length - 1]?.split(/[?#&]/)[0];
       } else if (url.includes("/shorts/")) {
         const parts = url.split("/shorts/");
+        videoId = parts[parts.length - 1]?.split(/[?#&]/)[0];
+      } else if (url.includes("/live/")) {
+        const parts = url.split("/live/");
         videoId = parts[parts.length - 1]?.split(/[?#&]/)[0];
       } else if (url.includes("/embed/")) {
         const parts = url.split("/embed/");
@@ -263,13 +266,20 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
   const [showManager, setShowManager] = useState<boolean>(false);
   const [showResetConfirm, setShowResetConfirm] = useState<boolean>(false);
   const [managerNotice, setManagerNotice] = useState<{ message: string; type: "success" | "warning" | "error" } | null>(null);
-  const [modalNotice, setModalNotice] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  const [modalNotice, setModalNotice] = useState<{ message: string; type: "success" | "warning" | "error" } | null>(null);
+  const [modalQuickUrl, setModalQuickUrl] = useState<string>("");
+  const [retentionDraft, setRetentionDraft] = useState<string>("");
 
   useEffect(() => {
     setVideoPlayError(null);
     setIsIframePlaying(false);
     setModalNotice(null);
+    setModalQuickUrl("");
   }, [selectedProject?.id]);
+
+  useEffect(() => {
+    setRetentionDraft(selectedProject?.retention || "+85%");
+  }, [selectedProject?.id, selectedProject?.retention]);
 
   useEffect(() => {
     if (!managerNotice) return;
@@ -369,7 +379,7 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
       list.sort((a, b) => {
         const tA = a.timestamp || "";
         const tB = b.timestamp || "";
-        return tA > tB ? -1 : 1;
+        return tA > tB ? -1 : tA < tB ? 1 : 0;
       });
       setInquiries(list);
     }, (err) => {
@@ -382,7 +392,8 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
     try {
       await deleteDoc(doc(db, "inquiries", inquiryId));
     } catch (err) {
-      console.log("Error deleting inquiry:", err);
+      console.error("Error deleting inquiry:", err);
+      setManagerNotice({ message: "Failed to delete inquiry.", type: "error" });
     }
   };
 
@@ -415,9 +426,7 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
           );
 
           // Stable sort (newer first)
-          realProjects.sort((a, b) => {
-            return (a.id > b.id) ? -1 : 1;
-          });
+          realProjects.sort((a, b) => (a.id > b.id ? -1 : a.id < b.id ? 1 : 0));
           setProjects(realProjects);
           setLoading(false);
         }
@@ -494,13 +503,20 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
 
     return () => {
       cancelled = true;
-      activeBlobUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
-      activeBlobUrlsRef.current = [];
     };
   }, [projects]);
 
+  // Revoke any active blob URLs only when component unmounts
+  useEffect(() => {
+    return () => {
+      activeBlobUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+      activeBlobUrlsRef.current = [];
+    };
+  }, []);
+
   const handleVideoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
 
     if (file.size > 150 * 1024 * 1024) {
@@ -616,7 +632,11 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
       setTempVideoFile(null);
       setManagerNotice({ message: "Video project published to portfolio!", type: "success" });
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `projects/${customId}`);
+      if (tempVideoFile) {
+        await deleteVideoFromDB(customId);
+      }
+      console.error("Failed publishing project to Firestore:", err);
+      setManagerNotice({ message: "Could not publish project. Check your connection or reduce thumbnail size.", type: "error" });
     }
   };
 
@@ -683,9 +703,15 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
 
-    // Check pre-compression file size limit
+    // Check pre-compression file size limit (PDFs are stored raw in Firestore, max ~650KB)
+    if (file.type === "application/pdf" && file.size > 650 * 1024) {
+      setManagerNotice({ message: "This PDF is too large for Firestore (over 650KB). Please export a smaller PDF or upload a JPG/PNG image.", type: "error" });
+      return;
+    }
+
     if (file.size > 12 * 1024 * 1024) {
       setManagerNotice({ message: "This photo file is too large (over 12MB). Please select an image under 12MB.", type: "error" });
       return;
@@ -737,8 +763,11 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
         });
       }
       setSelectedProject(null);
+      setTempVideoFile(null);
+      setManagerNotice({ message: "Portfolio reset to default projects.", type: "success" });
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, "projects/reset");
+      console.error("Error resetting portfolio:", err);
+      setManagerNotice({ message: "Failed to reset portfolio defaults.", type: "error" });
     }
   };
 
@@ -928,9 +957,14 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
                 <label className="text-[10px] text-slate-400 font-mono block mb-1">Thumb Image Link or File Upload:</label>
                 <input 
                   type="text"
+                  readOnly={newThumbnail.startsWith("data:")}
                   placeholder="Paste thumbnail URL or select local file below" 
                   value={newThumbnail.startsWith("data:") ? (newThumbnail.includes("application/pdf") ? "📄 PDF File Loaded" : "🖼️ Image File Loaded") : newThumbnail}
-                  onChange={(e) => setNewThumbnail(e.target.value)}
+                  onChange={(e) => {
+                    if (!newThumbnail.startsWith("data:")) {
+                      setNewThumbnail(e.target.value);
+                    }
+                  }}
                   className="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-xs text-slate-300 placeholder:text-slate-600 focus:outline-none focus:border-sky-500 truncate"
                 />
                 
@@ -1103,7 +1137,7 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
               <button
                 type="submit"
                 id="add-custom-video-btn"
-                disabled={isVideoUploading}
+                disabled={isVideoUploading || isPhotoCompressing}
                 className="w-full bg-sky-400 hover:bg-sky-300 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-display font-semibold py-2.5 rounded-lg text-xs flex items-center justify-center gap-1.5 transition active:scale-[0.98]"
               >
                 {isVideoUploading ? (
@@ -1274,13 +1308,16 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
                             src={`${project.thumbnail}#toolbar=0&navpanes=0&scrollbar=0`}
                             title={project.title}
                             className="absolute inset-0 w-full h-full border-0 pointer-events-none select-none overflow-hidden scale-102"
-                            scrolling="no"
                           />
                         ) : (
                           <img 
                             referrerPolicy="no-referrer"
                             src="https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?w=600&q=80&fit=crop" 
                             alt={project.title}
+                            onError={(e) => {
+                              e.currentTarget.onerror = null;
+                              e.currentTarget.src = "https://images.unsplash.com/photo-1492691527719-9d1e07e534b4?w=600&q=80&fit=crop";
+                            }}
                             className="w-full h-full object-cover group-hover/thumb:scale-105 transition-transform duration-500 filter brightness-90 group-hover/thumb:brightness-100"
                           />
                         )}
@@ -1440,29 +1477,34 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
               const localVideo = localVideoUrls[selectedProject.id];
               const isLocalCacheOnly = selectedProject.embedHint === "local-video-cache";
               const hasNoMediaLoaded = !localVideo && isLocalCacheOnly;
+              const fallbackThumb = "https://images.unsplash.com/photo-1492691527719-9d1e07e534b4?w=800&q=80&fit=crop";
+              const usableThumbnail =
+                selectedProject.thumbnail && !isPdfLink(selectedProject.thumbnail)
+                  ? selectedProject.thumbnail
+                  : "";
 
               if (hasNoMediaLoaded) {
                 return (
                   <div className="space-y-3">
-                    <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-slate-950 border border-slate-800 shadow-xl flex flex-col items-center justify-center p-6 text-center">
-                      <div className="p-3 bg-sky-500/10 rounded-full text-sky-400 mb-2.5 animate-pulse">
-                        <Video size={24} />
+                    <div className="relative w-full min-h-[260px] rounded-2xl bg-slate-950 border border-slate-800 shadow-xl flex flex-col items-center justify-center p-5 sm:p-6 text-center gap-3">
+                      <div className="w-12 h-12 bg-sky-500/10 border border-sky-500/20 rounded-full flex items-center justify-center text-sky-400 shrink-0">
+                        <Video size={22} />
                       </div>
-                      <h4 className="text-sm font-semibold text-white mb-2 font-display">स्थानीय ब्राउज़र वीडियो • Local Browser Video</h4>
+                      <h4 className="text-sm font-semibold text-white font-display">स्थानीय ब्राउज़र वीडियो • Local Browser Video</h4>
                       
-                      <div className="space-y-3 max-w-lg">
+                      <div className="space-y-2.5 max-w-lg">
                         <p className="text-[11px] text-slate-300 font-sans leading-relaxed">
                           🇮🇳 <span className="font-semibold text-sky-400">यह वीडियो क्यों नहीं चल रहा?</span> यह वीडियो फ़ाइल सिर्फ आपके उसी डिवाइस और ब्राउज़र में सेव है जिससे आपने इसे अपलोड किया था। बड़ी वीडियो फ़ाइलों को क्लाउड डेटाबेस में सीधे स्टोर नहीं किया जा सकता, इसलिए दूसरे यूज़र्स या दूसरे ब्राउज़र (जैसे इस शेयर लिंक) पर यह नहीं दिखेगा।
                         </p>
-                        <p className="text-[11px] text-slate-400 font-sans leading-relaxed border-t border-slate-900 pt-2.5">
+                        <p className="text-[11px] text-slate-400 font-sans leading-relaxed border-t border-slate-900 pt-2">
                           🇬🇧 <span className="font-semibold text-sky-400">Why is this video not playing?</span> This video file is stored in your current browser's local IndexedDB cache. Since large video files cannot be uploaded directly to the cloud database, outside visitors or other browsers won't be able to stream this local file.
                         </p>
                       </div>
 
                       {/* Real-time Web URL connecting input for Ankit inside the modal */}
                       {isAuthorized ? (
-                        <div className="mt-4 w-full max-w-md bg-slate-900/90 border border-sky-500/25 p-4 rounded-xl space-y-3 text-left animate-fade-in">
-                          <label className="text-[10px] text-sky-300 font-mono block font-bold uppercase tracking-wider flex items-center gap-1">
+                        <div className="mt-1 w-full max-w-md bg-slate-900/90 border border-sky-500/25 p-4 rounded-xl space-y-3 text-left animate-fade-in">
+                          <label className="text-[10px] text-sky-300 font-mono font-bold uppercase tracking-wider flex items-center gap-1.5">
                             <Upload size={12} />
                             <span>सीधे वीडियो फ़ाइल अपलोड करें (Upload Video File):</span>
                           </label>
@@ -1473,7 +1515,7 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
                               <div className="space-y-1">
                                 <span className="text-[10px] text-sky-400 font-mono block animate-pulse">Uploading...</span>
                                 <div className="w-24 h-1 bg-slate-800 rounded-full overflow-hidden mx-auto">
-                                  <div className="h-full bg-sky-400 animate-pulse" style={{ width: '100%' }}></div>
+                                  <div className="h-full w-full bg-sky-400 animate-pulse"></div>
                                 </div>
                               </div>
                             ) : (
@@ -1492,6 +1534,7 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
                               disabled={isVideoUploading}
                               onChange={async (e) => {
                                 const file = e.target.files?.[0];
+                                e.target.value = "";
                                 if (!file) return;
 
                                 setIsVideoUploading(true);
@@ -1536,12 +1579,12 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
                                   }
 
                                   const updated = { ...selectedProject, embedHint: savedEmbedHint };
-                                  setSelectedProject(updated);
+                                  await saveVideoToDB(selectedProject.id, file);
                                   await setDoc(doc(db, "projects", selectedProject.id), {
                                     ...updated,
                                     updatedAt: new Date().toISOString()
                                   });
-                                  await saveVideoToDB(selectedProject.id, file);
+                                  setSelectedProject(updated);
                                   setModalNotice({
                                     message: uploadedPublicly
                                       ? "Video uploaded successfully! Everyone can watch this project now."
@@ -1568,22 +1611,26 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
                                 type="text"
                                 placeholder="YouTube, Vimeo, Google Drive link, etc..."
                                 id="modal-quick-video-url"
+                                value={modalQuickUrl}
+                                onChange={(e) => setModalQuickUrl(e.target.value)}
                                 className="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500 placeholder:text-slate-600"
                                 onKeyDown={async (e) => {
                                   if (e.key === "Enter") {
-                                    const url = (e.target as HTMLInputElement).value.trim();
-                                    if (url) {
-                                      const updated = { ...selectedProject, embedHint: url };
+                                    e.preventDefault();
+                                    const url = modalQuickUrl.trim();
+                                    if (!url) return;
+                                    const updated = { ...selectedProject, embedHint: url };
+                                    try {
+                                      await setDoc(doc(db, "projects", selectedProject.id), {
+                                        ...updated,
+                                        updatedAt: new Date().toISOString()
+                                      });
                                       setSelectedProject(updated);
-                                      try {
-                                        await setDoc(doc(db, "projects", selectedProject.id), {
-                                          ...updated,
-                                          updatedAt: new Date().toISOString()
-                                        });
-                                        setModalNotice({ message: "Video link connected! Everyone can watch this project now.", type: "success" });
-                                      } catch (err) {
-                                        handleFirestoreError(err, OperationType.UPDATE, `projects/${selectedProject.id}`);
-                                      }
+                                      setModalQuickUrl("");
+                                      setModalNotice({ message: "Video link connected! Everyone can watch this project now.", type: "success" });
+                                    } catch (err) {
+                                      console.error("Failed to save quick video URL:", err);
+                                      setModalNotice({ message: "Could not save link. Please try again.", type: "error" });
                                     }
                                   }
                                 }}
@@ -1591,23 +1638,23 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  const input = document.getElementById("modal-quick-video-url") as HTMLInputElement;
-                                  const url = input?.value?.trim();
-                                  if (url) {
-                                    const updated = { ...selectedProject, embedHint: url };
+                                  const url = modalQuickUrl.trim();
+                                  if (!url) return;
+                                  const updated = { ...selectedProject, embedHint: url };
+                                  try {
+                                    await setDoc(doc(db, "projects", selectedProject.id), {
+                                      ...updated,
+                                      updatedAt: new Date().toISOString()
+                                    });
                                     setSelectedProject(updated);
-                                    try {
-                                      await setDoc(doc(db, "projects", selectedProject.id), {
-                                        ...updated,
-                                        updatedAt: new Date().toISOString()
-                                      });
-                                      setModalNotice({ message: "Video link connected! Everyone can watch this project now.", type: "success" });
-                                    } catch (err) {
-                                      handleFirestoreError(err, OperationType.UPDATE, `projects/${selectedProject.id}`);
-                                    }
+                                    setModalQuickUrl("");
+                                    setModalNotice({ message: "Video link connected! Everyone can watch this project now.", type: "success" });
+                                  } catch (err) {
+                                    console.error("Failed to save quick video URL:", err);
+                                    setModalNotice({ message: "Could not save link. Please try again.", type: "error" });
                                   }
                                 }}
-                                className="bg-sky-400 hover:bg-sky-300 text-slate-950 px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 transition"
+                                className="bg-sky-400 hover:bg-sky-300 text-slate-950 px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 transition cursor-pointer"
                               >
                                 Save Link
                               </button>
@@ -1621,20 +1668,20 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
                             setSelectedProject(null);
                             setShowAuthModal(true);
                           }}
-                          className="mt-3.5 text-[11px] bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/20 px-3.5 py-1.5 rounded-xl transition flex items-center gap-1.5 font-mono"
+                          className="text-[11px] bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/20 px-3.5 py-2 rounded-xl transition flex items-center gap-1.5 font-mono cursor-pointer"
                         >
                           <Lock size={11} />
                           <span>पासकोड डालें और सीधे वीडियो अपलोड करें (Unlock to Upload Video File)</span>
                         </button>
                       )}
 
-                      <div className="mt-4 bg-slate-900/80 border border-slate-800 p-3.5 rounded-xl max-w-lg text-left">
-                        <p className="text-[10px] text-slate-400 font-sans leading-normal">
+                      <div className="bg-slate-900/80 border border-slate-800 p-3.5 rounded-xl w-full max-w-lg text-left">
+                        <p className="text-[10px] text-slate-400 font-sans leading-relaxed">
                           💡 <span className="text-white font-semibold font-mono">इसे सबके लिए चालू कैसे करें? (How to share with everyone):</span>
                           <br />
                           1. अपने वीडियो को <span className="text-sky-400 font-semibold">YouTube, Vimeo, Google Drive (with public link), or Loom</span> पर अपलोड करें।
                           <br />
-                          2. ऊपर "Unlock" बटन दबाकर अपना पासकोड वेरीफाई करें, फिर वीडियो लिंक पेस्ट कर दें!
+                          2. ऊपर &quot;Unlock&quot; बटन दबाकर अपना पासकोड वेरीफाई करें, फिर वीडियो लिंक पेस्ट कर दें!
                         </p>
                       </div>
                     </div>
@@ -1644,56 +1691,62 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
 
               const videoUrl = localVideo || selectedProject.embedHint;
               const embedInfo = getEmbedInfo(videoUrl);
+              const rawExternalUrl = selectedProject.embedHint?.trim() || "";
+              const directOpenUrl = rawExternalUrl.startsWith("http://") || rawExternalUrl.startsWith("https://")
+                ? rawExternalUrl
+                : embedInfo?.url || "#";
+
               if (embedInfo) {
                 return (
                   <div className="space-y-3">
-                    <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-slate-950 border border-slate-800 shadow-xl">
-                      {embedInfo.type === "video" ? (
-                        videoPlayError ? (
-                          <div className="absolute inset-0 bg-slate-950 flex flex-col items-center justify-center p-6 text-center border border-slate-800/60 rounded-2xl">
-                            <div className="p-3 bg-amber-500/10 rounded-full mb-3 text-amber-500">
-                              <Film size={28} />
-                            </div>
-                            <h4 className="text-sm font-semibold text-slate-200">
-                              ⚠️ Browser Codec Limitation (वीडियो प्लेयर अनुकूलता समस्या)
-                            </h4>
-                            <p className="text-[11px] text-slate-400 mt-2 max-w-lg leading-relaxed font-sans">
-                              यह वीडियो फ़ाइल आपके सर्वर पर हमेशा के लिए सुरक्षित रूप से अपलोडेड है और कभी नहीं हटेगी। लेकिन आपका वर्तमान ब्राउज़र या डिवाइस इस फ़ाइल फ़ॉर्मेट (जैसे .mov या HEVC) को सीधे इस पेज में सपोर्ट नहीं कर पा रहा है।
-                            </p>
-                            <p className="text-[11px] text-sky-400 mt-1 max-w-lg leading-relaxed font-sans font-medium">
-                              This video is saved permanently on your server and will never expire. However, your current browser does not natively decode this format inline. Open it directly below:
-                            </p>
-                            <div className="flex flex-wrap gap-2 mt-4 justify-center">
-                              <a
-                                href={embedInfo.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="px-3.5 py-1.5 bg-sky-400 hover:bg-sky-500 text-slate-950 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors shadow-lg shadow-sky-400/10 cursor-pointer"
-                              >
-                                <ExternalLink size={12} />
-                                <span>नए टैब में चलाएं (Open in New Tab)</span>
-                              </a>
-                              <a
-                                href={embedInfo.url}
-                                download
-                                className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-all"
-                              >
-                                <Download size={12} />
-                                <span>डाउनलोड करें (Download File)</span>
-                              </a>
-                            </div>
-                            <p className="text-[8.5px] text-slate-600 mt-3 font-mono">
-                              Error: {videoPlayError}
-                            </p>
-                          </div>
-                        ) : (
+                    {embedInfo.type === "video" && videoPlayError ? (
+                      <div className="relative w-full min-h-[260px] rounded-2xl bg-slate-950 flex flex-col items-center justify-center p-5 sm:p-6 text-center border border-slate-800 shadow-xl gap-2.5">
+                        <div className="p-3 bg-amber-500/10 rounded-full text-amber-500 shrink-0">
+                          <Film size={26} />
+                        </div>
+                        <h4 className="text-sm font-semibold text-slate-200">
+                          ⚠️ Browser Codec Limitation (वीडियो प्लेयर अनुकूलता समस्या)
+                        </h4>
+                        <p className="text-[11px] text-slate-400 max-w-lg leading-relaxed font-sans">
+                          यह वीडियो फ़ाइल आपके सर्वर पर सुरक्षित है। लेकिन आपका वर्तमान ब्राउज़र इस फ़ाइल फ़ॉर्मेट (जैसे .mov या HEVC) को सीधे इस पेज में सपोर्ट नहीं कर पा रहा है।
+                        </p>
+                        <p className="text-[11px] text-sky-400 max-w-lg leading-relaxed font-sans font-medium">
+                          Your current browser cannot natively decode this format inline. Open or download it below:
+                        </p>
+                        <div className="flex flex-wrap gap-2 mt-1.5 justify-center">
+                          <a
+                            href={embedInfo.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-3.5 py-2 bg-sky-400 hover:bg-sky-300 text-slate-950 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors shadow-lg shadow-sky-400/10 cursor-pointer"
+                          >
+                            <ExternalLink size={12} />
+                            <span>नए टैब में चलाएं (Open in New Tab)</span>
+                          </a>
+                          <a
+                            href={embedInfo.url}
+                            download
+                            className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-all"
+                          >
+                            <Download size={12} />
+                            <span>डाउनलोड करें (Download File)</span>
+                          </a>
+                        </div>
+                        <p className="text-[9px] text-slate-500 font-mono">
+                          Error: {videoPlayError}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="relative aspect-video w-full min-h-[200px] overflow-hidden rounded-2xl bg-black border border-slate-800 shadow-2xl ring-1 ring-white/5">
+                        {embedInfo.type === "video" ? (
                           <video
                             src={embedInfo.url}
-                            poster={selectedProject.thumbnail || undefined}
+                            poster={usableThumbnail || undefined}
                             controls
                             autoPlay
                             playsInline
                             loop
+                            preload="metadata"
                             onError={(e) => {
                               console.error("Video element playback failed:", e);
                               const target = e.currentTarget;
@@ -1708,87 +1761,85 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
                               }
                               setVideoPlayError(errorMsg);
                             }}
-                            className="w-full h-full object-contain absolute inset-0"
+                            className="w-full h-full object-contain block bg-black"
                           />
-                        )
-                      ) : (
-                        (!isIframePlaying && selectedProject.thumbnail) ? (
-                          embedInfo.type === "link-only" ? (
-                            <a
-                              href={embedInfo.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="absolute inset-0 w-full h-full cursor-pointer group overflow-hidden bg-slate-950 block"
-                            >
-                              <img 
-                                src={selectedProject.thumbnail} 
-                                alt={selectedProject.title}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-                              />
-                              <div className="absolute inset-0 bg-slate-950/40 group-hover:bg-slate-950/25 transition-all flex flex-col items-center justify-center">
-                                <div className="w-16 h-16 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/20 flex items-center justify-center text-sky-400 shadow-2xl transition-all duration-300 group-hover:scale-110 group-hover:border-sky-400/40 group-hover:text-white">
-                                  <ExternalLink size={24} />
-                                </div>
-                                <span className="mt-4 px-3 py-1 rounded-full bg-slate-950/80 backdrop-blur-md border border-slate-800 text-[11px] font-medium text-slate-200 tracking-wide font-sans shadow-lg">
-                                  नए टैब में देखें • Open Video Link
-                                </span>
+                        ) : embedInfo.type === "link-only" ? (
+                          <a
+                            href={embedInfo.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="relative block w-full h-full cursor-pointer group overflow-hidden bg-slate-950"
+                          >
+                            <img 
+                              src={usableThumbnail || fallbackThumb} 
+                              alt={selectedProject.title}
+                              referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                e.currentTarget.onerror = null;
+                                e.currentTarget.src = fallbackThumb;
+                              }}
+                              className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/40 to-slate-950/30 group-hover:from-slate-950/70 transition-all flex flex-col items-center justify-center p-4">
+                              <div className="w-16 h-16 rounded-full bg-slate-900/85 backdrop-blur-md border border-white/20 flex items-center justify-center text-sky-400 shadow-2xl transition-all duration-300 group-hover:scale-110 group-hover:border-sky-400/50 group-hover:text-white">
+                                <ExternalLink size={24} />
                               </div>
-                            </a>
-                          ) : (
-                            <div 
-                              onClick={() => setIsIframePlaying(true)}
-                              className="absolute inset-0 w-full h-full cursor-pointer group overflow-hidden bg-slate-950"
-                            >
-                              {/* Thumbnail Image */}
-                              <img 
-                                src={selectedProject.thumbnail} 
-                                alt={selectedProject.title}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-                              />
-                              
-                              {/* Glassmorphism Dark Overlay */}
-                              <div className="absolute inset-0 bg-slate-950/40 group-hover:bg-slate-950/25 transition-all flex flex-col items-center justify-center">
-                                {/* Pulsing circular glass button */}
-                                <div 
-                                  className="relative flex items-center justify-center z-10 cursor-pointer"
-                                  title="Play video inline (वीडियो चलाएं)"
-                                >
-                                  <div className="absolute inset-0 bg-sky-400/20 rounded-full blur-xl scale-125 opacity-0 group-hover:opacity-100 transition-opacity duration-500 animate-pulse" />
-                                  <div className="w-16 h-16 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/20 flex items-center justify-center text-sky-400 shadow-2xl transition-all duration-300 group-hover:scale-110 group-hover:border-sky-400/40 group-hover:text-white group-active:scale-95">
-                                    <svg 
-                                      xmlns="http://www.w3.org/2000/svg" 
-                                      viewBox="0 0 24 24" 
-                                      fill="currentColor" 
-                                      className="w-7 h-7 ml-1"
-                                    >
-                                      <path fillRule="evenodd" d="M4.5 5.653c0-1.427 1.529-2.33 2.779-1.643l11.54 6.347c1.295.712 1.295 2.573 0 3.286L7.28 19.99c-1.25.687-2.779-.217-2.779-1.643V5.653Z" clipRule="evenodd" />
-                                    </svg>
-                                  </div>
-                                </div>
-                                
-                                <span className="mt-4 px-3 py-1 rounded-full bg-slate-950/80 backdrop-blur-md border border-slate-800 text-[11px] font-medium text-slate-200 tracking-wide font-sans shadow-lg transition-transform duration-300 group-hover:translate-y-0.5">
-                                  वीडियो देखें • Watch Video
-                                </span>
-                              </div>
+                              <span className="mt-3.5 px-3.5 py-1.5 rounded-full bg-slate-950/85 backdrop-blur-md border border-slate-700/80 text-[11px] font-medium text-slate-100 tracking-wide font-sans shadow-lg">
+                                नए टैब में देखें • Open Video Link
+                              </span>
                             </div>
-                          )
+                          </a>
+                        ) : (!isIframePlaying && usableThumbnail) ? (
+                          <button
+                            type="button"
+                            onClick={() => setIsIframePlaying(true)}
+                            aria-label={`Play ${selectedProject.title}`}
+                            className="relative block w-full h-full cursor-pointer group overflow-hidden bg-slate-950 text-left"
+                          >
+                            <img 
+                              src={usableThumbnail} 
+                              alt={selectedProject.title}
+                              referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                e.currentTarget.onerror = null;
+                                e.currentTarget.src = fallbackThumb;
+                              }}
+                              className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/35 to-slate-950/20 group-hover:via-slate-950/25 transition-all flex flex-col items-center justify-center p-4">
+                              <div className="relative flex items-center justify-center">
+                                <div className="absolute inset-0 bg-sky-400/25 rounded-full blur-xl scale-125 opacity-0 group-hover:opacity-100 transition-opacity duration-500 animate-pulse" />
+                                <div className="w-16 h-16 rounded-full bg-slate-900/85 backdrop-blur-md border border-white/25 flex items-center justify-center text-sky-400 shadow-2xl transition-all duration-300 group-hover:scale-110 group-hover:border-sky-400/60 group-hover:text-white group-active:scale-95">
+                                  <svg 
+                                    xmlns="http://www.w3.org/2000/svg" 
+                                    viewBox="0 0 24 24" 
+                                    fill="currentColor" 
+                                    className="w-7 h-7 ml-1"
+                                  >
+                                    <path fillRule="evenodd" d="M4.5 5.653c0-1.427 1.529-2.33 2.779-1.643l11.54 6.347c1.295.712 1.295 2.573 0 3.286L7.28 19.99c-1.25.687-2.779-.217-2.779-1.643V5.653Z" clipRule="evenodd" />
+                                  </svg>
+                                </div>
+                              </div>
+                              <span className="mt-3.5 px-3.5 py-1.5 rounded-full bg-slate-950/85 backdrop-blur-md border border-slate-700/80 text-[11px] font-medium text-slate-100 tracking-wide font-sans shadow-lg">
+                                वीडियो देखें • Watch Video
+                              </span>
+                            </div>
+                          </button>
                         ) : (
                           <iframe
                             src={embedInfo.url.includes("autoplay=") ? embedInfo.url : embedInfo.url + (embedInfo.url.includes("?") ? "&autoplay=1" : "?autoplay=1")}
                             title={selectedProject.title}
-                            className="w-full h-full border-0 absolute inset-0"
+                            className="w-full h-full border-0 block bg-black"
                             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                             allowFullScreen
                           />
-                        )
-                      )}
-                    </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* Shared Direct Video Resource helper bar - Only shown for external URLs and non-native players */}
                     {!localVideo && embedInfo.type !== "video" && (
-                      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-slate-950/90 p-4 rounded-xl border border-slate-800 text-xs text-slate-300">
+                      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-slate-950/90 p-3.5 sm:p-4 rounded-xl border border-slate-800 text-xs text-slate-300">
                         <div className="flex items-start gap-2 max-w-md">
                           <Video size={14} className="text-sky-400 mt-0.5 shrink-0" />
                           <div>
@@ -1801,9 +1852,9 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
                           </div>
                         </div>
                         <a
-                          href={embedInfo.url}
+                          href={directOpenUrl}
                           target="_blank"
-                          rel="noreferrer"
+                          rel="noopener noreferrer"
                           className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 bg-sky-400 hover:bg-sky-300 text-slate-950 font-semibold text-[11px] rounded-lg transition-all shadow-md active:scale-95 cursor-pointer"
                         >
                           <span>Open Video URL</span>
@@ -1816,24 +1867,23 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
               } else {
                 // If there's no URL in embedHint, render the beautiful cover image still format
                 return (
-                  <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-slate-950 border border-slate-800 shadow-xl">
+                  <div className="relative aspect-video w-full min-h-[200px] overflow-hidden rounded-2xl bg-slate-950 border border-slate-800 shadow-xl">
                     {isPdfLink(selectedProject.thumbnail) && selectedProject.thumbnail.startsWith("data:application/pdf") ? (
                       <iframe 
                         src={`${selectedProject.thumbnail}#toolbar=0&navpanes=0&scrollbar=0`}
                         title={selectedProject.title}
-                        className="absolute inset-0 w-full h-full border-0 scale-102"
-                        scrolling="no"
+                        className="w-full h-full border-0 block"
                       />
                     ) : (
                       <img 
                         referrerPolicy="no-referrer"
-                        src={selectedProject.thumbnail || "https://images.unsplash.com/photo-1492691527719-9d1e07e534b4?w=600&q=80&fit=crop"}
+                        src={usableThumbnail || fallbackThumb}
                         alt={selectedProject.title}
                         onError={(e) => {
                           e.currentTarget.onerror = null;
-                          e.currentTarget.src = "https://images.unsplash.com/photo-1492691527719-9d1e07e534b4?w=600&q=80&fit=crop";
+                          e.currentTarget.src = fallbackThumb;
                         }}
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover block"
                       />
                     )}
                     <div className="absolute inset-0 bg-gradient-to-t from-slate-950/40 to-transparent" />
@@ -1857,18 +1907,27 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
                 {isAuthorized ? (
                   <input
                     type="text"
-                    value={selectedProject.retention || "+85%"}
-                    onChange={async (e) => {
-                      const val = e.target.value;
-                      const updated = { ...selectedProject, retention: val };
-                      setSelectedProject(updated);
+                    value={retentionDraft}
+                    onChange={(e) => setRetentionDraft(e.target.value)}
+                    onBlur={async () => {
+                      const trimmed = retentionDraft.trim();
+                      if (trimmed === (selectedProject.retention || "+85%")) return;
+                      const updated = { ...selectedProject, retention: trimmed || "+85%" };
                       try {
                         await setDoc(doc(db, "projects", selectedProject.id), {
                           ...updated,
                           updatedAt: new Date().toISOString()
                         });
+                        setSelectedProject(updated);
+                        setModalNotice({ message: "Retention stat updated.", type: "success" });
                       } catch (err) {
-                        handleFirestoreError(err, OperationType.UPDATE, `projects/${selectedProject.id}`);
+                        console.error("Failed updating retention stat:", err);
+                        setModalNotice({ message: "Could not save retention update.", type: "error" });
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        (e.target as HTMLInputElement).blur();
                       }
                     }}
                     className="w-full bg-slate-900 border border-slate-800 rounded px-2 py-0.5 text-xs text-emerald-400 font-bold focus:outline-none focus:border-emerald-500 font-mono"
@@ -1923,7 +1982,7 @@ export function PortfolioShowcase({ onSwitchToContact }: { onSwitchToContact?: (
                 <a 
                   href={selectedProject.embedHint}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs text-sky-400 font-mono hover:underline bg-slate-950 px-3 py-2 rounded-lg border border-slate-800"
                 >
                   <span>Open Video in New Tab</span>

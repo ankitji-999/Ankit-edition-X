@@ -61,11 +61,12 @@ export function TimelineWorkspace() {
     if (isPlaying) {
       timerRef.current = setInterval(() => {
         setCurrentTime((prev) => {
-          if (prev >= totalDuration - 0.1) {
+          const next = Math.round((prev + 0.1) * 10) / 10;
+          if (next >= totalDuration) {
             setIsPlaying(false);
             return 0; // reset
           }
-          return Math.min(prev + 0.1, totalDuration);
+          return next;
         });
       }, 100);
     } else {
@@ -100,7 +101,7 @@ export function TimelineWorkspace() {
   const getFilterStyle = () => {
     if (activeLut === "raw") return "saturate-[25%] contrast-[75%] brightness-[105%]";
     if (activeLut === "cyber") return "saturate-[160%] contrast-[130%] hue-rotate-[240deg] sepia-[20%] brightness-[90%]";
-    if (activeLut === "retro") return "sepia-[45%] saturate-[105%] contrast-[110%] brightness-[100%] vintage-vignette";
+    if (activeLut === "retro") return "sepia-[45%] saturate-[105%] contrast-[110%] brightness-[100%]";
     // default premium Teal & Orange grade
     return "saturate-[140%] contrast-[120%] brightness-[102%] hue-rotate-5";
   };
@@ -127,6 +128,10 @@ export function TimelineWorkspace() {
               referrerPolicy="no-referrer"
               src={activeLut === "raw" ? activeClip.rawUrl : activeClip.gradedUrl} 
               alt={activeClip.title}
+              onError={(e) => {
+                e.currentTarget.onerror = null;
+                e.currentTarget.src = activeClip.thumbnailUrl;
+              }}
               className={`w-full h-full object-cover transition-all duration-500 transform scale-102 ${getFilterStyle()}`}
             />
 
@@ -168,7 +173,7 @@ export function TimelineWorkspace() {
             </div>
 
             {/* Subtitles / Edit type tags overlay */}
-            <div className="absolute bottom-16 left-1/2 -translate-x-1/2 font-display text-sm tracking-wide text-white bg-black/70 px-4 py-1.5 rounded-full backdrop-blur-md border border-white/10 text-center uppercase whitespace-nowrap">
+            <div className="absolute bottom-16 left-1/2 -translate-x-1/2 max-w-[92%] truncate font-display text-[10px] sm:text-sm tracking-wide text-white bg-black/70 px-3 sm:px-4 py-1.5 rounded-full backdrop-blur-md border border-white/10 text-center uppercase">
               📂 {activeClip.title} ({activeClip.category})
             </div>
           </div>

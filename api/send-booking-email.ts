@@ -44,20 +44,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         referenceLinks,
       } = parsedBody;
 
-      if (!senderName || !senderName.trim()) {
+      if (typeof senderName !== "string" || !senderName.trim()) {
         return res.status(400).json({ error: "Validation error: Client name is required." });
       }
 
-      if (!senderEmail || !senderEmail.trim() || !senderEmail.includes("@")) {
+      if (typeof senderEmail !== "string" || !senderEmail.trim() || !senderEmail.includes("@")) {
         return res.status(400).json({ error: "Validation error: A valid email address is required." });
       }
 
-      if (!brief || !brief.trim()) {
+      if (typeof brief !== "string" || !brief.trim()) {
         return res.status(400).json({ error: "Validation error: Project brief/description is required." });
       }
 
-      const cleanPhone = (phoneNumber || "").trim();
-      const cleanInsta = (instagram || "").trim();
+      const cleanPhone = typeof phoneNumber === "string" ? phoneNumber.trim() : "";
+      const cleanInsta = typeof instagram === "string" ? instagram.trim() : "";
+      const cleanYoutube = typeof youtube === "string" ? youtube.trim() : "";
 
       if (!cleanPhone && !cleanInsta) {
         return res.status(400).json({
@@ -65,7 +66,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         });
       }
 
-      let detectedLinks = referenceLinks ? referenceLinks.trim() : "";
+      let detectedLinks = typeof referenceLinks === "string" ? referenceLinks.trim() : "";
       if (!detectedLinks) {
         const urlMatches = brief.match(/https?:\/\/[^\s]+/g);
         if (urlMatches && urlMatches.length > 0) {
@@ -73,7 +74,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
       }
 
-      const clientService = projectType || "Video Editing Service";
+      const clientService = typeof projectType === "string" && projectType.trim() ? projectType.trim() : "Video Editing Service";
       const primaryTargetEmail = process.env.NOTIFICATION_EMAIL || process.env.ANKIT_EMAIL || "ankitji4169@gmail.com";
       const secondaryTargetEmail = "shashiranjan836394@gmail.com";
       const targetEmails = Array.from(new Set([primaryTargetEmail, secondaryTargetEmail].filter(Boolean)));
@@ -95,7 +96,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 • Email Address:      ${senderEmail.trim()}
 • Phone / WhatsApp:   ${cleanPhone || "Not provided"}
 • Instagram ID:       ${cleanInsta ? (cleanInsta.startsWith("@") ? cleanInsta : "@" + cleanInsta) : "Not provided"}
-• YouTube Channel:    ${(youtube || "").trim() || "Not provided"}
+• YouTube Channel:    ${cleanYoutube || "Not provided"}
 
 • Service / Format:   ${clientService}
 • Allocated Budget:   ${budget || "Not specified"}
@@ -124,7 +125,7 @@ ${brief.trim()}
         "Email Address": senderEmail.trim(),
         "Phone / WhatsApp": cleanPhone || "Not provided",
         "Instagram Handle": cleanInsta || "Not provided",
-        "YouTube Channel": (youtube || "").trim() || "Not provided",
+        "YouTube Channel": cleanYoutube || "Not provided",
         "Selected Service": clientService,
         "Budget Range": budget || "Not specified",
         "Target Deadline": deadline || "Standard Turnaround",

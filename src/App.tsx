@@ -168,6 +168,20 @@ export default function App() {
     return () => clearInterval(interval);
   }, [viewerComments.length, editingId, deletingCommentId, showCommentAuth]);
 
+  // Allow closing comment verification overlay with Escape key
+  useEffect(() => {
+    if (!showCommentAuth) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowCommentAuth(false);
+        setCommentPasscode("");
+        setCommentAuthError("");
+      }
+    };
+    window.addEventListener("keydown", handleEsc);
+    return () => window.removeEventListener("keydown", handleEsc);
+  }, [showCommentAuth]);
+
   // Start editing a comment (starts only if authorized, otherwise triggers auth challenge modal/form)
   const handleStartEdit = (comment: ViewerComment) => {
     if (!isAuthorizedClient()) {
@@ -181,12 +195,11 @@ export default function App() {
   };
 
   // Save the edited comment to Firestore and update local cache
-  // Save the edited comment to Firestore and update local cache
   const handleSaveEdit = async () => {
     if (!editingId) return;
     if (!editAuthor.trim() || !editText.trim()) return;
 
-    // Find original timestamp to prevent re-sorting shuffling during editing
+    // Find original timestamp & createdAtMs to prevent re-sorting shuffling during editing
     const originalComment = viewerComments.find((c) => c.id === editingId);
     const originalTimestamp = originalComment ? originalComment.timestamp : new Date().toLocaleString([], { 
       year: "numeric", 
@@ -198,18 +211,23 @@ export default function App() {
 
     const updatedComment: ViewerComment = {
       id: editingId,
-      author: editAuthor,
+      author: editAuthor.trim(),
       role: editRole,
-      text: editText,
-      timestamp: originalTimestamp
+      text: editText.trim(),
+      timestamp: originalTimestamp,
+      ...(typeof originalComment?.createdAtMs === "number" ? { createdAtMs: originalComment.createdAtMs } : {})
     };
 
     try {
       await setDoc(doc(db, "comments", editingId), updatedComment);
       
       // Update local storage representation
-      const updatedList = viewerComments.map((c) => (c.id === editingId ? updatedComment : c));
-      localStorage.setItem("ankit_portfolio_viewer_comments", JSON.stringify(updatedList));
+      try {
+        const updatedList = viewerComments.map((c) => (c.id === editingId ? updatedComment : c));
+        localStorage.setItem("ankit_portfolio_viewer_comments", JSON.stringify(updatedList));
+      } catch {
+        // Ignore storage quota/privacy restrictions
+      }
       
       setEditingId(null);
       setCommentNotification({ message: "Review edited and saved successfully!", type: "success" });
@@ -234,7 +252,11 @@ export default function App() {
       
       // Filter out deleted element from local storage representation
       const updatedList = viewerComments.filter((c) => c.id !== commentId);
-      localStorage.setItem("ankit_portfolio_viewer_comments", JSON.stringify(updatedList));
+      try {
+        localStorage.setItem("ankit_portfolio_viewer_comments", JSON.stringify(updatedList));
+      } catch {
+        // Ignore storage quota/privacy restrictions
+      }
 
       // Adjust slide rotation index gracefully
       setCurrentIndex((prev) => {
@@ -310,13 +332,18 @@ export default function App() {
       await setDoc(doc(db, "comments", customId), newComment);
       
       // Sync local storage copy as client redundancy
-      const updated = [newComment, ...viewerComments];
-      localStorage.setItem("ankit_portfolio_viewer_comments", JSON.stringify(updated));
+      try {
+        const updated = [newComment, ...viewerComments];
+        localStorage.setItem("ankit_portfolio_viewer_comments", JSON.stringify(updated));
+      } catch {
+        // Ignore storage quota/privacy restrictions
+      }
+      setCommentNotification({ message: "Review added to the live board!", type: "success" });
     } catch (err) {
       console.error("Failed writing review to database:", err);
       // Fallback update to local array to maintain seamless offline usability
-      const updated = [newComment, ...viewerComments];
-      setViewerComments(updated);
+      setViewerComments((prev) => [newComment, ...prev]);
+      setCommentNotification({ message: "Saved locally (offline mode).", type: "error" });
     }
 
     // Reset inputs
@@ -384,6 +411,10 @@ export default function App() {
                   referrerPolicy="no-referrer"
                   src="https://images.unsplash.com/photo-1492691527719-9d1e07e534b4?w=800" 
                   alt="Ankit Video Editor Work Profile"
+                  onError={(e) => {
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src = "https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?w=800";
+                  }}
                   className="w-full h-full object-cover transition duration-700 transform group-hover/profile:scale-105 brightness-[80%] group-hover/profile:brightness-[90%]"
                 />
 
@@ -415,7 +446,7 @@ export default function App() {
                 {/* Micro Editor Badge Overlay */}
                 <div className="absolute bottom-3.5 left-3.5 right-7 bg-slate-950/90 backdrop-blur-md px-3.5 py-2.5 rounded-xl border border-white/10 flex items-center justify-between text-left">
                   <div className="space-y-0.5">
-                    <span className="text-[9px] text-sky-400 font-mono uppercase tracking-wider block font-semibold flex items-center gap-1">
+                    <span className="text-[9px] text-sky-400 font-mono uppercase tracking-wider font-semibold flex items-center gap-1">
                       <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-ping" />
                       MASTER TIMELINE
                     </span>
@@ -646,7 +677,7 @@ export default function App() {
 
                 <button 
                   type="submit"
-                  className="w-full bg-sky-400 hover:bg-sky-300 text-slate-950 font-display font-bold py-2 rounded-xl transition text-xs flex items-center justify-center gap-1.5 cursor-pointer font-semibold"
+                  className="w-full bg-sky-400 hover:bg-sky-300 text-slate-950 font-display font-bold py-2 rounded-xl transition text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Plus size={13} />
                   <span>Attach Note to Live Review Board</span>
